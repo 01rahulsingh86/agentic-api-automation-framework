@@ -1,0 +1,389 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    # Run nightly regression tests at 2 AM UTC
+    - cron: '0 2 * *'
+    # Run weekly performance tests on Sundays at 3 AM UTC
+    - cron: '0 3 * * 0'
+    # Run monthly security tests on 1st of each month at 4 AM UTC
+    - cron: '0 4 1 *'
+
+env:
+  PYTHON_VERSION: '3.9'
+  NODE_VERSION: '18'
+
+jobs:
+  # Job: Setup and Validate
+  setup-and-validate:
+    runs-on: ubuntu-latest
+    outputs:
+      api-spec-changed: ${{ steps.check-api-changes.outputs.changed }}
+      test-config-changed: ${{ steps.check-test-changes.outputs.changed }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache dependencies
+        uses: actions/cache@v3
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Check for API spec changes
+        id: check-api-changes
+        run: |
+          if [ "${{ github.event_name }}" == "push" ]; then
+            echo "changed=true" >> $GITHUB_OUTPUT_PATH
+          else
+            echo "changed=false" >> $GITHUB_OUTPUT_PATH
+        shell: bash
+
+      - name: Check for test config changes
+        id: check-test-changes
+        run: |
+          if git diff --name-only HEAD~1 HEAD | grep -E "(test_config|requirements)"; then
+            echo "changed=true" >> $GITHUB_OUTPUT_PATH
+          else
+            echo "changed=false" >> $GITHUB_OUTPUT_PATH
+        shell: bash
+
+  # Job: Run Planner Agent
+  planner-agent:
+    runs-on: ubuntu-latest
+    needs: setup-and-validate
+    if: needs.setup-and-validate.outputs.api-spec-changed == 'true' || needs.setup-and-validate.outputs.test-config-changed == 'true'
+    outputs:
+      test-plan-artifact: ${{ steps.upload-test-plan.outputs.artifact-name }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache dependencies
+        uses: actions/cache@v3
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Create artifacts directory
+        run: mkdir -p artifacts
+
+      - name: Run Planner Agent
+        run: |
+          python scripts/run_planner.py
+        env:
+          API_SPEC_PATH: examples/api_spec.json
+          TEST_CONFIG_PATH: examples/test_config.json
+          REQUIREMENTS_PATH: examples/requirements.json
+          ARTIFACTS_DIR: artifacts
+          REPORTS_DIR: reports
+
+      - name: Upload test plan artifact
+        id: upload-test-plan
+        uses: actions/upload-artifact@v3
+        with:
+          name: test-plan
+          path: artifacts/test_plan.json
+          retention-days: 30
+
+  # Job: Run Executor Agent
+  executor-agent:
+    runs-on: ubuntu-latest
+    needs: planner-agent
+    if: always()
+    outputs:
+      execution-results-artifact: ${{ steps.upload-execution-results.outputs.artifact-name }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache dependencies
+        uses: actions/cache@v3
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Start mock API server
+        run: |
+          python examples/mock_api_server.py &
+          sleep 5
+
+      - name: Run Executor Agent
+        run: |
+          python scripts/run_executor.py
+        env:
+          API_BASE_URL: http://localhost:8000
+          ARTIFACTS_DIR: artifacts
+          REPORTS_DIR: reports
+
+      - name: Upload execution results artifact
+        id: upload-execution-results
+        uses: actions/upload-artifact@v3
+        with:
+          name: execution-results
+          path: artifacts/execution_results.json
+          retention-days: 30
+
+  # Job: Run Reporter Agent
+  reporter-agent:
+    runs-on: ubuntu-latest
+    needs: executor-agent
+    if: always()
+    outputs:
+      reports-artifact: ${{ steps.upload-reports.outputs.artifact-name }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache dependencies
+        uses: actions/cache@v3
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Reporter Agent
+        run: |
+          python scripts/run_reporter.py
+        env:
+          ARTIFACTS_DIR: artifacts
+          REPORTS_DIR: reports
+
+      - name: Upload reports artifact
+        id: upload-reports
+        uses: actions/upload-artifact@v3
+        with:
+          name: reports
+          path: reports/
+          retention-days: 30
+
+  # Job: Performance Testing (Weekly)
+  performance-tests:
+    runs-on: ubuntu-latest
+    needs: setup-and-validate
+    if: github.event_name == 'schedule'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache dependencies
+        uses: actions/cache@v3
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Performance Tests
+        run: |
+          python orchestrator.py \
+            --api-spec examples/api_spec.json \
+            --test-config examples/test_config.json \
+            --requirements examples/requirements.json
+        env:
+          CONCURRENT_USERS: 50
+          PERFORMANCE_TESTING: true
+
+      - name: Upload performance results
+        uses: actions/upload-artifact@v3
+        with:
+          name: performance-results
+          path: artifacts/
+          retention-days: 30
+
+  # Job: Security Testing (Monthly)
+  security-tests:
+    runs-on: ubuntu-latest
+    needs: setup-and-validate
+    if: github.event_name == 'schedule'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache dependencies
+        uses: actions/cache@v3
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Security Tests
+        run: |
+          python orchestrator.py \
+            --api-spec examples/api_spec.json \
+            --test-config examples/test_config.json \
+            --requirements examples/requirements.json
+        env:
+          SECURITY_TESTING: true
+
+      - name: Upload security results
+        uses: actions/upload-artifact@v3
+        with:
+          name: security-results
+          path: artifacts/
+          retention-days: 30
+
+  # Job: Deploy Documentation to GitHub Pages
+  deploy-docs:
+    runs-on: ubuntu-latest
+    needs: reporter-agent
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v3
+
+      - name: Upload to GitHub Pages
+        uses: actions/upload-pages-artifact@v2
+        with:
+          path: reports/
+          retention-days: 1
+
+  # Job: Create Release
+  create-release:
+    runs-on: ubuntu-latest
+    needs: reporter-agent
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Create Release
+        uses: actions/create-release@v1
+        with:
+          tag_name: v${{ github.ref_name }}
+          release_name: Release v${{ github.ref_name }}
+          body: |
+            ## 🚀 Agentic API Automation Framework v${{ github.ref_name }}
+
+            ### ✨ Features
+            - Three specialized agents (Planner, Executor, Reporter)
+            - Automatic test generation from API specifications
+            - Performance and security testing capabilities
+            - Multi-format reporting (JSON, HTML, JUnit XML)
+            - API chaining support for complex workflows
+            - HTML report analysis and test reconstruction
+            - Complete CI/CD integration
+
+            ### 📊 Reports Generated
+            - Functional tests with positive/negative scenarios
+            - Performance tests with load analysis
+            - Security tests with vulnerability assessment
+            - Comprehensive HTML reports with charts and recommendations
+
+            ### 🔧 Framework Capabilities
+            - OpenAPI/Swagger specification support
+            - Test data generation from JSON schemas
+            - Concurrent test execution
+            - Variable extraction and substitution
+            - Multi-service orchestration
+
+            ### 🎯 Usage
+            ```bash
+            python orchestrator.py --api-spec your_api_spec.json
+            ```
+
+            ### 📚 Documentation
+            - Comprehensive README with examples
+            - Demo scripts for testing
+            - API chaining examples
+            - Report analysis capabilities
+
+            ### 🔄 CI/CD
+            - GitLab CI/CD pipeline included
+            - GitHub Actions workflow
+            - Scheduled regression, performance, and security testing
+            - Automatic artifact management
+
+            View full documentation: https://github.com/01rahulsingh86/agentic-api-automation-framework
+          draft: false
+          prerelease: false
+          files: |
+            LICENSE
+            README.md
+            requirements.txt
+            orchestrator.py
+            agents/
+            examples/
+            scripts/
+            .gitlab-ci.yml
+            .github/workflows/ci-cd.yml
