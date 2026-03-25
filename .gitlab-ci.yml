@@ -1,0 +1,221 @@
+# GitLab CI/CD Pipeline for Agentic API Automation Framework
+
+stages:
+  - validate
+  - plan
+  - execute
+  - report
+  - deploy
+
+variables:
+  PYTHON_VERSION: "3.9"
+  FRAMEWORK_VERSION: "1.0.0"
+  REPORTS_DIR: "reports"
+  ARTIFACTS_EXPIRE_IN: "1 week"
+
+# Cache dependencies between jobs
+cache:
+  paths:
+    - .venv/
+    - .cache/pip/
+
+# Job to validate API specification and framework setup
+validate_api_spec:
+  stage: validate
+  image: python:$PYTHON_VERSION
+  before_script:
+    - python -m venv .venv
+    - source .venv/bin/activate
+    - pip install --upgrade pip
+    - pip install -r requirements.txt
+  script:
+    - python scripts/validate_api_spec.py
+    - echo "API specification validation completed"
+  artifacts:
+    reports:
+      junit: reports/validation_report.xml
+    paths:
+      - reports/
+    expire_in: $ARTIFACTS_EXPIRE_IN
+  only:
+    - merge_requests
+    - main
+    - develop
+
+# Planner Agent Job - Creates test plan from API specification
+plan_tests:
+  stage: plan
+  image: python:$PYTHON_VERSION
+  dependencies:
+    - validate_api_spec
+  before_script:
+    - python -m venv .venv
+    - source .venv/bin/activate
+    - pip install --upgrade pip
+    - pip install -r requirements.txt
+  script:
+    - python scripts/run_planner.py
+    - echo "Test planning completed"
+  artifacts:
+    reports:
+      junit: reports/planning_report.xml
+    paths:
+      - reports/
+      - artifacts/test_plan.json
+    expire_in: $ARTIFACTS_EXPIRE_IN
+  only:
+    - merge_requests
+    - main
+    - develop
+
+# Executor Agent Job - Runs the API tests
+execute_tests:
+  stage: execute
+  image: python:$PYTHON_VERSION
+  dependencies:
+    - plan_tests
+  before_script:
+    - python -m venv .venv
+    - source .venv/bin/activate
+    - pip install --upgrade pip
+    - pip install -r requirements.txt
+  services:
+    # Add your API service here if needed
+    # - name: your-api-service:latest
+    #   alias: api-service
+  script:
+    - python scripts/run_executor.py
+    - echo "Test execution completed"
+  artifacts:
+    reports:
+      junit: reports/test_results.xml
+    paths:
+      - reports/
+      - artifacts/execution_results.json
+    expire_in: $ARTIFACTS_EXPIRE_IN
+  coverage: '/Total coverage: \d+\.\d+%/'
+  only:
+    - merge_requests
+    - main
+    - develop
+
+# Reporter Agent Job - Generates comprehensive reports
+generate_reports:
+  stage: report
+  image: python:$PYTHON_VERSION
+  dependencies:
+    - execute_tests
+  before_script:
+    - python -m venv .venv
+    - source .venv/bin/activate
+    - pip install --upgrade pip
+    - pip install -r requirements.txt
+  script:
+    - python scripts/run_reporter.py
+    - echo "Report generation completed"
+  artifacts:
+    reports:
+      junit: reports/final_report.xml
+    paths:
+      - reports/
+      - artifacts/
+    expire_in: $ARTIFACTS_EXPIRE_IN
+  only:
+    - merge_requests
+    - main
+    - develop
+
+# Deploy reports to GitLab Pages (optional)
+pages:
+  stage: deploy
+  image: alpine:latest
+  dependencies:
+    - generate_reports
+  script:
+    - mkdir -p public
+    - cp reports/*.html public/ 2>/dev/null || echo "No HTML reports found"
+    - cp -r artifacts public/ 2>/dev/null || echo "No artifacts found"
+    - echo "<html><body><h1>API Test Reports</h1><ul>" > public/index.html
+    - find public -name "*.html" -not -name "index.html" | sed 's|public/||' | while read file; do echo "<li><a href=\"$file\">$file</a></li>" >> public/index.html; done
+    - echo "</ul></body></html>" >> public/index.html
+  artifacts:
+    paths:
+      - public
+  only:
+    - main
+
+# Scheduled job for nightly regression tests
+nightly_regression:
+  stage: execute
+  image: python:$PYTHON_VERSION
+  before_script:
+    - python -m venv .venv
+    - source .venv/bin/activate
+    - pip install --upgrade pip
+    - pip install -r requirements.txt
+  script:
+    - python scripts/run_full_pipeline.py --mode regression
+    - python scripts/notify_results.py --channel slack
+  artifacts:
+    reports:
+      junit: reports/regression_report.xml
+    paths:
+      - reports/
+      - artifacts/
+    expire_in: "1 month"
+  only:
+    - schedules
+
+# Performance testing job (runs weekly)
+performance_tests:
+  stage: execute
+  image: python:$PYTHON_VERSION
+  before_script:
+    - python -m venv .venv
+    - source .venv/bin/activate
+    - pip install --upgrade pip
+    - pip install -r requirements.txt
+  script:
+    - python scripts/run_performance_tests.py
+    - python scripts/compare_performance.py
+  artifacts:
+    reports:
+      junit: reports/performance_report.xml
+    paths:
+      - reports/
+      - artifacts/performance/
+    expire_in: "1 month"
+  only:
+    - schedules
+
+# Security testing job (runs monthly)
+security_tests:
+  stage: execute
+  image: python:$PYTHON_VERSION
+  before_script:
+    - python -m venv .venv
+    - source .venv/bin/activate
+    - pip install --upgrade pip
+    - pip install -r requirements.txt
+  script:
+    - python scripts/run_security_tests.py
+    - python scripts/scan_vulnerabilities.py
+  artifacts:
+    reports:
+      junit: reports/security_report.xml
+    paths:
+      - reports/
+      - artifacts/security/
+    expire_in: "3 months"
+  only:
+    - schedules
+
+# Cleanup old artifacts (runs monthly)
+cleanup:
+  stage: deploy
+  image: alpine:latest
+  script:
+    - echo "Cleanup job would run here to remove old artifacts"
+    - echo "This is a placeholder for actual cleanup logic"
+  only:
+    - schedules

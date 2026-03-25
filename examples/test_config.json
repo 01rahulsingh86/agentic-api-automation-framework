@@ -1,0 +1,67 @@
+{
+  "environment": "test",
+  "base_url": "http://localhost:8000",
+  "concurrent_users": 5,
+  "duration": 30,
+  "ramp_up": 5,
+  "test_delay": 0.1,
+  "request_timeout": 30,
+  "retry_attempts": 3,
+  "retry_delay": 1,
+  "auth": {
+    "enabled": true,
+    "token_url": "/auth/login",
+    "credentials": {
+      "email": "test@example.com",
+      "password": "testpassword123"
+    }
+  },
+  "test_data": {
+    "users": [
+      {
+        "name": "John Doe",
+        "email": "john.doe@example.com",
+        "password": "password123"
+      },
+      {
+        "name": "Jane Smith",
+        "email": "jane.smith@example.com",
+        "password": "password456"
+      }
+    ],
+    "invalid_data": {
+      "missing_email": {
+        "name": "Test User",
+        "password": "password123"
+      },
+      "invalid_email": {
+        "name": "Test User",
+        "email": "invalid-email",
+        "password": "password123"
+      },
+      "short_password": {
+        "name": "Test User",
+        "email": "test@example.com",
+        "password": "123"
+      }
+    }
+  },
+  "performance_thresholds": {
+    "max_response_time": 2000,
+    "min_throughput": 50,
+    "max_error_rate": 5
+  },
+  "security_tests": {
+    "enabled": true,
+    "test_authentication": true,
+    "test_authorization": true,
+    "test_input_validation": true,
+    "test_rate_limiting": false
+  },
+  "reporting": {
+    "include_request_response": true,
+    "include_performance_metrics": true,
+    "include_security_analysis": true,
+    "generate_recommendations": true
+  }
+}

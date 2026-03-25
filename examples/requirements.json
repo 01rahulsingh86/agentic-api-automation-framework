@@ -1,0 +1,90 @@
+{
+  "functional_testing": {
+    "enabled": true,
+    "coverage_threshold": 80,
+    "test_all_endpoints": true,
+    "test_crud_operations": true,
+    "test_error_scenarios": true
+  },
+  "performance_testing": {
+    "enabled": true,
+    "load_testing": {
+      "enabled": true,
+      "concurrent_users": [10, 50, 100],
+      "duration": 60,
+      "ramp_up": 10
+    },
+    "stress_testing": {
+      "enabled": false,
+      "max_users": 500,
+      "duration": 300
+    },
+    "spike_testing": {
+      "enabled": false,
+      "spike_users": 200,
+      "spike_duration": 30,
+      "normal_users": 10
+    }
+  },
+  "security_testing": {
+    "enabled": true,
+    "authentication_tests": {
+      "enabled": true,
+      "test_invalid_credentials": true,
+      "test_missing_auth": true,
+      "test_expired_tokens": false
+    },
+    "authorization_tests": {
+      "enabled": true,
+      "test_unauthorized_access": true,
+      "test_role_based_access": false
+    },
+    "input_validation": {
+      "enabled": true,
+      "test_sql_injection": false,
+      "test_xss": false,
+      "test_malformed_data": true
+    },
+    "rate_limiting": {
+      "enabled": false,
+      "test_burst_requests": false,
+      "test_sustained_load": false
+    }
+  },
+  "regression_testing": {
+    "enabled": true,
+    "compare_with_baseline": true,
+    "baseline_file": "baseline_results.json",
+    "allow_performance_degradation": 10,
+    "allow_functional_regression": false
+  },
+  "compliance": {
+    "api_standards": {
+      "rest_best_practices": true,
+      "http_status_codes": true,
+      "content_type_headers": true
+    },
+    "documentation": {
+      "require_openapi_spec": true,
+      "validate_responses_against_spec": true
+    }
+  },
+  "reporting": {
+    "formats": ["json", "html", "junit"],
+    "include_charts": true,
+    "include_trends": true,
+    "email_notifications": {
+      "enabled": false,
+      "recipients": ["team@example.com"],
+      "on_failure_only": true
+    }
+  },
+  "execution": {
+    "parallel_execution": true,
+    "max_parallel_tests": 5,
+    "continue_on_failure": false,
+    "timeout_per_test": 30,
+    "retry_failed_tests": true,
+    "max_retries": 2
+  }
+}
